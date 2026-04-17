@@ -12,9 +12,7 @@ module "eks" {
   vpc_id             = module.vpc.vpc_id
   private_subnet_ids = module.vpc.private_subnet_ids
   cpu_instance_types = var.cpu_instance_types
-  gpu_instance_types = var.gpu_instance_types
-  gpu_min_size       = var.gpu_min_size
-  gpu_max_size       = var.gpu_max_size
+  lab_role_arn       = var.lab_role_arn
   cpu_min_size       = 2
   cpu_max_size       = 6
   cpu_desired_size   = 3

@@ -35,43 +35,4 @@ resource "helm_release" "kube_prometheus" {
   ]
 }
 
-resource "helm_release" "dcgm_exporter" {
-  name       = "dcgm-exporter"
-  repository = "https://nvidia.github.io/dcgm-exporter/helm-charts"
-  chart      = "dcgm-exporter"
-  namespace  = var.namespace
-  version    = "3.3.5"
-
-  set {
-    name  = "tolerations[0].key"
-    value = "nvidia.com/gpu"
-  }
-  set {
-    name  = "tolerations[0].operator"
-    value = "Exists"
-  }
-  set {
-    name  = "tolerations[0].effect"
-    value = "NoSchedule"
-  }
-  set {
-    name  = "serviceMonitor.enabled"
-    value = "true"
-  }
-  set {
-    name  = "serviceMonitor.interval"
-    value = "10s"
-  }
-
-  # Collect all GPU metrics including power, PCIe, temperature
-  set {
-    name  = "arguments[0]"
-    value = "-f"
-  }
-  set {
-    name  = "arguments[1]"
-    value = "/etc/dcgm-exporter/dcp-metrics-included.csv"
-  }
-
-  depends_on = [helm_release.kube_prometheus]
-}
+# DCGM GPU exporter removed — GPU nodes run on Modal.com, not in EKS

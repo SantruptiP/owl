@@ -1,0 +1,53 @@
+name: Build and Push Images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-gateway:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./server
+          file: ./server/cmd/gateway/Dockerfile.gateway
+          push: true
+          tags: |
+            ghcr.io/santruptip/owl-gateway:latest
+            ghcr.io/santruptip/owl-gateway:${{ github.sha }}
+
+  build-inference:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: ./server
+          file: ./server/cmd/inference/Dockerfile.inference
+          push: true
+          tags: |
+            ghcr.io/santruptip/owl-inference:latest
+            ghcr.io/santruptip/owl-inference:${{ github.sha }}

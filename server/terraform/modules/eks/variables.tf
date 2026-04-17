@@ -18,16 +18,9 @@ variable "cpu_instance_types" {
   type = list(string)
 }
 
-variable "gpu_instance_types" {
-  type = list(string)
-}
-
-variable "gpu_min_size" {
-  type = number
-}
-
-variable "gpu_max_size" {
-  type = number
+variable "lab_role_arn" {
+  type        = string
+  description = "ARN of the pre-existing Learner's Lab IAM role (LabRole)"
 }
 
 variable "cpu_min_size" {

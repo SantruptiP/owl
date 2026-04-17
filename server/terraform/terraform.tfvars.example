@@ -1,0 +1,7 @@
+# Copy this file to terraform.tfvars and fill in the values.
+# terraform.tfvars is gitignored — never commit it.
+
+region                 = "us-east-1"
+project_name           = "yolo-realtime"
+lab_role_arn           = "arn:aws:iam::ACCOUNT_ID:role/LabRole"
+grafana_admin_password = "ChangeMe123!"

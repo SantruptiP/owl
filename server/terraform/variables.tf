@@ -27,19 +27,9 @@ variable "cpu_instance_types" {
   default = ["m5.xlarge"]
 }
 
-variable "gpu_instance_types" {
-  type    = list(string)
-  default = ["g4dn.xlarge"]
-}
-
-variable "gpu_min_size" {
-  type    = number
-  default = 1
-}
-
-variable "gpu_max_size" {
-  type    = number
-  default = 4
+variable "lab_role_arn" {
+  type        = string
+  description = "ARN of the Learner's Lab LabRole (e.g. arn:aws:iam::ACCOUNT_ID:role/LabRole)"
 }
 
 variable "grafana_admin_password" {

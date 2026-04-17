@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -107,7 +108,7 @@ func newLogger() *slog.Logger {
 }
 
 func mustCreateInferenceClient(addr string, confThresh float32, logger *slog.Logger) *inferenceClient {
-	tc, err := triton.NewClient("http://"+addr, modelName, logger)
+	tc, err := triton.NewClient(resolveTritonURL(addr), modelName, logger)
 	if err != nil {
 		logger.Error("triton connect failed", "error", err)
 		os.Exit(1)
@@ -427,4 +428,11 @@ func envInt(k string, d int) int {
 		return d
 	}
 	return v
+}
+
+func resolveTritonURL(addr string) string {
+	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
+		return addr
+	}
+	return "http://" + addr
 }

@@ -19,8 +19,10 @@ data:
   KAFKA_BROKERS: "yolo-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
   KAFKA_FRAMES_TOPIC: "frames"
   KAFKA_DETECTIONS_TOPIC: "detections"
-  # Replace with: terraform output redis_endpoint
-  REDIS_ADDR: "yolo-realtime-redis.xxxxx.cache.amazonaws.com:6379"
+  # GPU inference on Modal.com — fill in URL printed by: modal serve server/modal/triton_server.py
+  TRITON_HTTP_ADDR: "https://REPLACE_WITH_MODAL_URL.modal.run"
+  # Fill in with: terraform output redis_endpoint
+  REDIS_ADDR: "REPLACE_WITH_TERRAFORM_OUTPUT_REDIS_ENDPOINT"
   SIMILARITY_THRESHOLD: "5"
   CACHE_TTL_SECONDS: "30"
   CONFIDENCE_THRESHOLD: "0.5"
@@ -51,7 +53,7 @@ spec:
         role: cpu-workload
       containers:
         - name: gateway
-          image: your-registry/yolo-gateway:latest
+          image: ghcr.io/santruptip/owl-gateway:latest
           ports:
             - name: http
               containerPort: 8080
@@ -128,7 +130,7 @@ spec:
 
 ---
 ###############################################################################
-# 03-inference.yaml  (Bridge + Triton sidecar on GPU node)
+# 03-inference.yaml  (Bridge on CPU node — Triton runs on Modal.com GPU)
 ###############################################################################
 apiVersion: apps/v1
 kind: Deployment
@@ -149,107 +151,18 @@ spec:
         prometheus.io/port: "9090"
     spec:
       nodeSelector:
-        role: gpu-inference
-      tolerations:
-        - key: "nvidia.com/gpu"
-          operator: "Exists"
-          effect: "NoSchedule"
-
-      # Init container: download YOLO model to shared volume
-      initContainers:
-        - name: model-loader
-          image: alpine:3.19
-          command: ["sh", "-c"]
-          args:
-            - |
-              apk add --no-cache wget
-              mkdir -p /models/yolov8n/1
-              wget -q -O /models/yolov8n/1/model.onnx \
-                https://github.com/ultralytics/assets/releases/download/v8.1.0/yolov8n.onnx
-              cat > /models/yolov8n/config.pbtxt << 'EOF'
-              name: "yolov8n"
-              platform: "onnxruntime_onnx"
-              max_batch_size: 8
-              input [{
-                name: "images"
-                data_type: TYPE_FP32
-                dims: [3, 640, 640]
-              }]
-              output [{
-                name: "output0"
-                data_type: TYPE_FP32
-                dims: [84, 8400]
-              }]
-              dynamic_batching {
-                preferred_batch_size: [4, 8]
-                max_queue_delay_microseconds: 10000
-              }
-              instance_group [{
-                count: 1
-                kind: KIND_GPU
-              }]
-              EOF
-              echo "Model loaded successfully"
-          volumeMounts:
-            - name: model-repo
-              mountPath: /models
+        role: cpu-workload
 
       containers:
-        # --- Triton Inference Server (GPU) ---
-        - name: triton
-          image: nvcr.io/nvidia/tritonserver:24.01-py3
-          args:
-            - tritonserver
-            - --model-repository=/models
-            - --strict-model-config=true
-            - --log-verbose=0
-            - --metrics-port=8002
-            - --allow-metrics=true
-            - --allow-gpu-metrics=true
-          ports:
-            - name: http
-              containerPort: 8000
-            - name: grpc
-              containerPort: 8001
-            - name: triton-metrics
-              containerPort: 8002
-          volumeMounts:
-            - name: model-repo
-              mountPath: /models
-              readOnly: true
-          resources:
-            requests:
-              cpu: "1"
-              memory: "4Gi"
-              nvidia.com/gpu: "1"
-            limits:
-              cpu: "4"
-              memory: "8Gi"
-              nvidia.com/gpu: "1"
-          readinessProbe:
-            httpGet:
-              path: /v2/health/ready
-              port: 8000
-            initialDelaySeconds: 30
-            periodSeconds: 10
-          livenessProbe:
-            httpGet:
-              path: /v2/health/live
-              port: 8000
-            initialDelaySeconds: 30
-            periodSeconds: 15
-
-        # --- Kafka-to-Triton Bridge (CPU) ---
+        # Kafka-to-Triton Bridge — connects to Modal.com Triton via TRITON_HTTP_ADDR
         - name: bridge
-          image: your-registry/yolo-bridge:latest
+          image: ghcr.io/santruptip/owl-inference:latest
           envFrom:
             - configMapRef:
                 name: pipeline-config
           env:
             - name: KAFKA_CONSUMER_GROUP
               value: "yolo-inference"
-            - name: TRITON_HTTP_ADDR
-              value: "localhost:8000"
             - name: METRICS_PORT
               value: "9090"
           ports:
@@ -257,22 +170,18 @@ spec:
               containerPort: 9090
           resources:
             requests:
-              cpu: "1"
-              memory: "1Gi"
+              cpu: "500m"
+              memory: "512Mi"
             limits:
               cpu: "2"
               memory: "2Gi"
 
-      volumes:
-        - name: model-repo
-          emptyDir: {}
-
 ---
-# Service to expose Triton metrics for Prometheus scraping
+# Service to expose inference bridge metrics for Prometheus scraping
 apiVersion: v1
 kind: Service
 metadata:
-  name: triton-metrics
+  name: inference-metrics
   namespace: yolo-realtime
   labels:
     app: inference
@@ -280,9 +189,6 @@ spec:
   selector:
     app: inference
   ports:
-    - name: triton-metrics
-      port: 8002
-      targetPort: 8002
     - name: bridge-metrics
       port: 9090
       targetPort: 9090
@@ -343,26 +249,6 @@ spec:
       interval: 10s
 
 ---
-# Scrape Triton's native metrics (includes per-model inference stats)
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: triton-metrics
-  namespace: monitoring
-  labels:
-    release: monitoring
-spec:
-  namespaceSelector:
-    matchNames: ["yolo-realtime"]
-  selector:
-    matchLabels:
-      app: inference
-  endpoints:
-    - port: triton-metrics
-      interval: 10s
-      path: /metrics
-
----
 # Scrape Kafka JMX metrics
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
@@ -380,32 +266,6 @@ spec:
   podMetricsEndpoints:
     - port: tcp-prometheus
       interval: 15s
-
----
-# DCGM exporter ServiceMonitor (deployed by Helm in monitoring module)
-# This ensures Prometheus discovers the DCGM pods on GPU nodes.
-# The dcgm-exporter Helm chart creates its own ServiceMonitor when
-# serviceMonitor.enabled=true, but we add explicit relabeling here
-# to tag metrics with the yolo-realtime namespace for dashboard filtering.
-apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  name: dcgm-gpu-metrics
-  namespace: monitoring
-  labels:
-    release: monitoring
-spec:
-  namespaceSelector:
-    matchNames: ["monitoring"]
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: dcgm-exporter
-  endpoints:
-    - port: metrics
-      interval: 10s
-      relabelings:
-        - sourceLabels: [__meta_kubernetes_pod_node_name]
-          targetLabel: node
 
 ---
 ###############################################################################
@@ -429,13 +289,6 @@ spec:
           annotations:
             summary: "E2E p95 latency exceeds 500ms"
 
-        - alert: GPUUtilizationZero
-          expr: DCGM_FI_DEV_GPU_UTIL{namespace="yolo-realtime"} == 0
-          for: 5m
-          labels: { severity: critical }
-          annotations:
-            summary: "GPU idle for 5 minutes"
-
         - alert: HighKafkaLag
           expr: sum(kafka_consumer_lag_max{topic="frames"}) > 5000
           for: 2m
@@ -455,27 +308,6 @@ spec:
           labels: { severity: info }
           annotations:
             summary: "Cache hit rate below 10%"
-
-        - alert: GPUMemoryNearFull
-          expr: (DCGM_FI_DEV_FB_USED / (DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE)) * 100 > 90
-          for: 5m
-          labels: { severity: warning }
-          annotations:
-            summary: "GPU memory usage above 90% on {{ $labels.node }}"
-
-        - alert: GPUTemperatureHigh
-          expr: DCGM_FI_DEV_GPU_TEMP > 85
-          for: 5m
-          labels: { severity: warning }
-          annotations:
-            summary: "GPU temperature {{ $value }}C on {{ $labels.node }}"
-
-        - alert: GPUThrottling
-          expr: DCGM_FI_DEV_POWER_VIOLATION > 0
-          for: 2m
-          labels: { severity: warning }
-          annotations:
-            summary: "GPU power throttling detected on {{ $labels.node }}"
 
         - alert: TritonInferenceFailures
           expr: sum(rate(nv_inference_request_failure[5m])) > 0
